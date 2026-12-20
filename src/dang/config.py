@@ -17,7 +17,7 @@ class ExperimentConfig:
     protocol: str = "bench"
     bench_model: str = "dang"                     # "" = data audit only | "pranet" | "polyp_pvt" | "pranet_v2" | "dang"
     bench_seeds: tuple[int, ...] = (42, 43, 44, 45, 46)
-    bench_polypdb: bool = False                # PolypDB is a final-test cohort: off for DANG screening runs
+    bench_polypdb: bool = True                 # PolypDB is a final-test cohort: off for DANG screening runs
     bench_dump_seed: int | None = 42          # binary 352x352 prediction masks for this seed (paper figures)
     bench_dang_epochs: int = 20
     bench_num_workers: int = 2
