@@ -216,22 +216,44 @@ class OfficialTrainDataset(torch.utils.data.Dataset):
         return self.img_transform(image), self.gt_transform(gt)
 
 
-def train_official(recipe: Recipe, model, train_samples, device, log, num_workers: int = 2, amp: bool = False):
-    """One seed of the official loop: for epoch in range(1, epoch_arg): adjust_lr; for each batch and scale: step."""
+def train_official(recipe: Recipe, model, train_samples, device, log, num_workers: int = 2, amp: bool = False,
+                   world: int = 1, rank: int = 0, seed: int = 0, ckpt_path=None, resume_path: str = ""):
+    """One seed of the official loop: for epoch in range(1, epoch_arg): adjust_lr; for each batch and scale: step.
+
+    world > 1: `model` is DDP-wrapped with SyncBatchNorm; each rank takes batch_size/world images of every batch, so
+    the global batch, BN statistics and averaged gradients match the single-GPU recipe (only the data order differs).
+    ckpt_path: rank 0 saves model/optimizer/epoch there after every epoch; resume_path: continue from such a file.
+    """
     ds = OfficialTrainDataset(train_samples, recipe.trainsize)
-    loader = torch.utils.data.DataLoader(ds, batch_size=recipe.batch_size, shuffle=True,
-                                         num_workers=num_workers, pin_memory=True)
+    sampler = None
+    if world > 1:
+        assert recipe.batch_size % world == 0, (recipe.batch_size, world)
+        sampler = torch.utils.data.distributed.DistributedSampler(ds, num_replicas=world, rank=rank, shuffle=True,
+                                                                  seed=seed)
+    loader = torch.utils.data.DataLoader(ds, batch_size=recipe.batch_size // world, shuffle=sampler is None,
+                                         sampler=sampler, num_workers=num_workers, pin_memory=True)
     optimizer = make_optimizer(recipe, model)
+    bare = model.module if hasattr(model, "module") else model
+    start = 1
+    if resume_path:
+        ck = torch.load(resume_path, map_location="cpu")
+        bare.load_state_dict(ck["model"])
+        optimizer.load_state_dict(ck["optim"])
+        start = int(ck["epoch"]) + 1
+        log(f"resumed from {resume_path} after epoch {ck['epoch']}")
     # amp=True: fp16 autocast + GradScaler (gradients unscaled before the official value clipping). The only change
     # to the official loop; used when the fp32 recipe does not fit the compute (Polyp-PVT: ~14 h/seed on a T4).
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
     log(f"official recipe {recipe.name}: optimizer={optimizer.__class__.__name__} lr={recipe.lr} "
         f"wd={recipe.weight_decay} epochs={recipe.epoch_arg - 1} batch={recipe.batch_size} clip={recipe.clip} "
         f"adjust_lr({recipe.decay_rate}, {recipe.decay_epoch}) scales={recipe.size_rates} precision={'fp16-AMP' if amp else 'fp32'} "
-        f"train_images={len(ds)} (size-mismatch dropped={ds.dropped}) steps/epoch={len(loader)}x{len(recipe.size_rates)}")
+        f"train_images={len(ds)} (size-mismatch dropped={ds.dropped}) steps/epoch={len(loader)}x{len(recipe.size_rates)} "
+        f"gpus={world} (per-GPU batch {recipe.batch_size // world}{', SyncBatchNorm' if world > 1 else ''})")
     import time
-    for epoch in range(1, recipe.epoch_arg):
+    for epoch in range(start, recipe.epoch_arg):
         t0 = time.time()
+        if sampler is not None:
+            sampler.set_epoch(epoch)
         adjust_lr(optimizer, recipe.lr, epoch, recipe.decay_rate, recipe.decay_epoch)
         model.train()
         tot, n = 0.0, 0
@@ -260,4 +282,8 @@ def train_official(recipe: Recipe, model, train_samples, device, log, num_worker
         lr_now = optimizer.param_groups[0]["lr"]
         log(f"Ep {epoch:03d}/{recipe.epoch_arg - 1:03d} loss(scale 1)={tot / max(1, n):.4f} lr={lr_now:.2e} "
             f"time={time.time() - t0:.1f}s")
+        if ckpt_path is not None and rank == 0:
+            tmp = str(ckpt_path) + ".tmp"
+            torch.save({"model": bare.state_dict(), "optim": optimizer.state_dict(), "epoch": epoch}, tmp)
+            os.replace(tmp, ckpt_path)
     return model

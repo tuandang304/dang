@@ -49,27 +49,38 @@ def _emit_per_image(model_name: str, seed: int, cohort: str, records: list[dict]
                                                  "chunk": i // chunk, "recs": recs}), flush=True)
 
 
-def run_one_seed(cfg, seed: int, data: dict, gpu_tag: str) -> dict:
+def run_one_seed(cfg, seed: int, data: dict, gpu_tag: str, rank: int = 0, world: int = 1) -> dict | None:
     import torch
     from dang.bench.evaluate import evaluate_cohort, summarize
     from dang.bench.recipes import RECIPES, train_official
 
     def log(msg):
-        print(f"[{gpu_tag}|{cfg.bench_model}|seed {seed}] {msg}", flush=True)
+        if rank == 0:
+            print(f"[{gpu_tag}|{cfg.bench_model}|seed {seed}] {msg}", flush=True)
 
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device(f"cuda:{rank}" if torch.cuda.is_available() else "cpu")
     nw = int(getattr(cfg, "bench_num_workers", 2))
     t0 = time.time()
 
     if cfg.bench_model in RECIPES:
         recipe = RECIPES[cfg.bench_model]
         model = recipe.build().to(device)
+        if world > 1:
+            from torch.nn.parallel import DistributedDataParallel as DDP
+            model = DDP(torch.nn.SyncBatchNorm.convert_sync_batchnorm(model),
+                        device_ids=[rank] if device.type == "cuda" else None)
         model = train_official(recipe, model, data["train"], device, log, num_workers=nw,
-                               amp=bool(getattr(cfg, "bench_official_amp", False)))
+                               amp=bool(getattr(cfg, "bench_official_amp", False)), world=world, rank=rank,
+                               seed=seed, ckpt_path=_out_dir() / f"ckpt_{cfg.bench_model}_seed{seed}.pt",
+                               resume_path=getattr(cfg, "bench_resume_ckpt", ""))
+        if world > 1:
+            model = model.module
+            if rank != 0:
+                return None                                                # rank 0 alone evaluates
         logits_fn, amp_dtype = recipe.test_logits, None                     # official code runs fp32
     elif cfg.bench_model == "dang":
         from torch.utils.data import DataLoader
@@ -125,6 +136,37 @@ def run_one_seed(cfg, seed: int, data: dict, gpu_tag: str) -> dict:
     with open(out / f"bench_summary_{cfg.bench_model}_seed{seed}.json", "w") as f:
         json.dump(summary, f)
     return summary
+
+
+def _ddp_worker(rank: int, world: int, seed: int, cfg, data: dict, port: int):
+    import torch
+    import torch.distributed as dist
+    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port))
+    cuda = torch.cuda.is_available()
+    if cuda:
+        torch.cuda.set_device(rank)
+    dist.init_process_group("nccl" if cuda else "gloo", rank=rank, world_size=world)
+    try:
+        run_one_seed(cfg, seed, data, f"ddp{world}", rank=rank, world=world)
+    except Exception:
+        traceback.print_exc()
+        raise SystemExit(1)
+    finally:
+        dist.destroy_process_group()
+
+
+def _run_ddp(cfg, seed: int, data: dict, world: int):
+    """One official-recipe seed split over `world` GPUs (fork: CUDA is not initialised in this process)."""
+    ctx = mp.get_context("fork")
+    port = 29500 + seed
+    procs = [ctx.Process(target=_ddp_worker, args=(r, world, seed, cfg, data, port)) for r in range(world)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join()
+    bad = [p.exitcode for p in procs if p.exitcode != 0]
+    if bad:
+        raise RuntimeError(f"DDP worker(s) failed with exit codes {bad}")
 
 
 def _worker(gpu: int, seeds: list[int], cfg, data: dict):
@@ -184,7 +226,10 @@ def main_bench(cfg):
     n_gpu = _n_gpus()
     print(f"Visible GPUs: {n_gpu}", flush=True)
     out = _out_dir()
-    if n_gpu >= 2 and len(seeds) > 1:
+    from dang.bench.recipes import RECIPES
+    if getattr(cfg, "bench_ddp", False) and n_gpu >= 2 and len(seeds) == 1 and cfg.bench_model in RECIPES:
+        _run_ddp(cfg, seeds[0], data, n_gpu)
+    elif n_gpu >= 2 and len(seeds) > 1:
         parts = [seeds[i::n_gpu] for i in range(n_gpu)]
         ctx = mp.get_context("fork")
         procs = [ctx.Process(target=_worker, args=(g, part, cfg, data)) for g, part in enumerate(parts) if part]
