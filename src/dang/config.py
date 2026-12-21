@@ -16,9 +16,9 @@ class ExperimentConfig:
     # SOTA benchmark (dang/bench): "dang" = Kvasir stress protocol above; "bench" = PraNet split + PolypGen + PolypDB
     protocol: str = "bench"
     bench_model: str = "polyp_pvt"                     # "" = data audit only | "pranet" | "polyp_pvt" | "pranet_v2" | "dang"
-    bench_seeds: tuple[int, ...] = (42,)
+    bench_seeds: tuple[int, ...] = (44,)
     bench_polypdb: bool = True                # PolypDB is a final-test cohort: off for DANG screening runs
-    bench_dump_seed: int | None = 42          # binary 352x352 prediction masks for this seed (paper figures)
+    bench_dump_seed: int | None = None          # binary 352x352 prediction masks for this seed (paper figures)
     bench_dang_epochs: int = 20
     bench_num_workers: int = 2
     bench_official_amp: bool = False           # fp16 autocast for the official loop (fp32 does not fit Kaggle for Polyp-PVT)
