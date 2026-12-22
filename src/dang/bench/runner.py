@@ -76,7 +76,10 @@ def run_one_seed(cfg, seed: int, data: dict, gpu_tag: str, rank: int = 0, world:
         model = train_official(recipe, model, data["train"], device, log, num_workers=nw,
                                amp=bool(getattr(cfg, "bench_official_amp", False)), world=world, rank=rank,
                                seed=seed, ckpt_path=_out_dir() / f"ckpt_{cfg.bench_model}_seed{seed}.pt",
-                               resume_path=getattr(cfg, "bench_resume_ckpt", ""))
+                               resume_path=getattr(cfg, "bench_resume_ckpt", "").format(seed=seed),
+                               stop_hours=cfg.bench_stop_hours)
+        if model is None:                                                      # session limit; the checkpoint is saved
+            return None
         if world > 1:
             model = model.module
             if rank != 0:
@@ -244,5 +247,8 @@ def main_bench(cfg):
         for seed in seeds:
             run_one_seed(cfg, seed, data, "gpu0" if n_gpu else "cpu")
 
+    if not all((out / f"bench_summary_{cfg.bench_model}_seed{s}.json").exists() for s in seeds):
+        print("SESSION_END: training not finished; resume from the checkpoints", flush=True)
+        return
     summaries = [json.load(open(out / f"bench_summary_{cfg.bench_model}_seed{s}.json")) for s in seeds]
     _aggregate(cfg, summaries)

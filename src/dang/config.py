@@ -4,7 +4,7 @@ from dataclasses import dataclass, asdict
 @dataclass
 class ExperimentConfig:
     # Experiment identification
-    variant_name: str = "sb2_fp32ctl_polyp_pvt_s42"
+    variant_name: str = "sb2_1t4_polyp_pvt_s44_45"
     seed: int = 42
     # External SOTA selector (dang/sota.py) and loss: "shared" = Eq. (9) of the paper, "official" = method's own loss
     arch: str = "dang_v5"
@@ -16,14 +16,15 @@ class ExperimentConfig:
     # SOTA benchmark (dang/bench): "dang" = Kvasir stress protocol above; "bench" = PraNet split + PolypGen + PolypDB
     protocol: str = "bench"
     bench_model: str = "polyp_pvt"                     # "" = data audit only | "pranet" | "polyp_pvt" | "pranet_v2" | "dang"
-    bench_seeds: tuple[int, ...] = (43,)
+    bench_seeds: tuple[int, ...] = (44, 45)
     bench_polypdb: bool = True                # PolypDB is a final-test cohort: off for DANG screening runs
     bench_dump_seed: int | None = None          # binary 352x352 prediction masks for this seed (paper figures)
     bench_dang_epochs: int = 20
     bench_num_workers: int = 2
     bench_official_amp: bool = False           # fp16 autocast for the official loop (fp32 does not fit Kaggle for Polyp-PVT)
-    bench_ddp: bool = True                     # one official-recipe seed over all GPUs (DDP + SyncBatchNorm, same global batch)
+    bench_ddp: bool = False                    # one official-recipe seed over all GPUs (DDP + SyncBatchNorm, same global batch)
     bench_resume_ckpt: str = ""                # continue the official loop from a ckpt_*.pt saved by an earlier run
+    bench_stop_hours: float = 10.9             # official loop: stop after the last epoch that fits, keep the checkpoint (0 = off)
 
     # Stress-test S1 (5% Few-Shot Kvasir = 40 images) + Full 100% (800 images)
     run_s1_10pct: bool = True
