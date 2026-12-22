@@ -4,7 +4,7 @@ from dataclasses import dataclass, asdict
 @dataclass
 class ExperimentConfig:
     # Experiment identification
-    variant_name: str = "sb2_fp32ctl_polyp_pvt_s42"
+    variant_name: str = "sb2_mix_polyp_pvt_s45"
     seed: int = 42
     # External SOTA selector (dang/sota.py) and loss: "shared" = Eq. (9) of the paper, "official" = method's own loss
     arch: str = "dang_v5"
@@ -16,12 +16,13 @@ class ExperimentConfig:
     # SOTA benchmark (dang/bench): "dang" = Kvasir stress protocol above; "bench" = PraNet split + PolypGen + PolypDB
     protocol: str = "bench"
     bench_model: str = "polyp_pvt"                     # "" = data audit only | "pranet" | "polyp_pvt" | "pranet_v2" | "dang"
-    bench_seeds: tuple[int, ...] = (42,)
+    bench_seeds: tuple[int, ...] = (45,)
     bench_polypdb: bool = True                # PolypDB is a final-test cohort: off for DANG screening runs
-    bench_dump_seed: int | None = 42          # binary 352x352 prediction masks for this seed (paper figures)
+    bench_dump_seed: int | None = None          # binary 352x352 prediction masks for this seed (paper figures)
     bench_dang_epochs: int = 20
     bench_num_workers: int = 2
     bench_official_amp: bool = False           # fp16 autocast for the official loop (fp32 does not fit Kaggle for Polyp-PVT)
+    bench_official_amp_mix: float = 0.5        # Fourier amplitude mix (as amp_mix_prob) for the official loop; 0 = official recipe
     bench_ddp: bool = True                     # one official-recipe seed over all GPUs (DDP + SyncBatchNorm, same global batch)
     bench_resume_ckpt: str = ""                # continue the official loop from a ckpt_*.pt saved by an earlier run
 

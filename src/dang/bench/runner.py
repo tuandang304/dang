@@ -74,7 +74,8 @@ def run_one_seed(cfg, seed: int, data: dict, gpu_tag: str, rank: int = 0, world:
             model = DDP(torch.nn.SyncBatchNorm.convert_sync_batchnorm(model),
                         device_ids=[rank] if device.type == "cuda" else None)
         model = train_official(recipe, model, data["train"], device, log, num_workers=nw,
-                               amp=bool(getattr(cfg, "bench_official_amp", False)), world=world, rank=rank,
+                               amp=bool(getattr(cfg, "bench_official_amp", False)),
+                               amp_mix=float(getattr(cfg, "bench_official_amp_mix", 0.0)), world=world, rank=rank,
                                seed=seed, ckpt_path=_out_dir() / f"ckpt_{cfg.bench_model}_seed{seed}.pt",
                                resume_path=getattr(cfg, "bench_resume_ckpt", ""))
         if world > 1:
