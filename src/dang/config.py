@@ -4,7 +4,7 @@ from dataclasses import dataclass, asdict
 @dataclass
 class ExperimentConfig:
     # Experiment identification
-    variant_name: str = "e2_polypdb_posthoc_a1"
+    variant_name: str = "e4_polypdb_posthoc_a3"
     seed: int = 42
     # External SOTA selector (dang/sota.py) and loss: "shared" = Eq. (9) of the paper, "official" = method's own loss
     arch: str = "dang_v5"
@@ -22,7 +22,7 @@ class ExperimentConfig:
     bench_dang_epochs: int = 20
     # evaluation only (E1/E2): saved final weights of each seed (run kaggle-output dirs on this machine), cohorts to score
     bench_eval_weights: tuple[str, ...] = (
-        "/home/tuan/.local/share/openresearch/local-runs/87b2758d-5820-497d-a770-16ec640eb117/kaggle-output",)
+        "/home/tuan/.local/share/openresearch/local-runs/0afcc5a7-18c7-41d7-a7e7-95383ff3d083/kaggle-output",)
     bench_eval_cohorts: tuple[str, ...] = ("ETIS-LaribPolypDB", "PolypDB")
     bench_num_workers: int = 2
 
