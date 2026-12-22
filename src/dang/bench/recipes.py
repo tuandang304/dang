@@ -12,11 +12,13 @@ keep the best checkpoint on test data); PraNet-V2's `cudnn.enabled = False` spee
 
 import contextlib
 import os
+import random
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 import torchvision.transforms as transforms
@@ -216,13 +218,27 @@ class OfficialTrainDataset(torch.utils.data.Dataset):
         return self.img_transform(image), self.gt_transform(gt)
 
 
+def _get_rng():
+    return {"torch": torch.get_rng_state(), "cuda": torch.cuda.get_rng_state() if torch.cuda.is_available() else None,
+            "python": random.getstate(), "numpy": np.random.get_state()}
+
+
+def _set_rng(s):
+    torch.set_rng_state(s["torch"])
+    if s["cuda"] is not None:
+        torch.cuda.set_rng_state(s["cuda"])
+    random.setstate(s["python"])
+    np.random.set_state(s["numpy"])
+
+
 def train_official(recipe: Recipe, model, train_samples, device, log, num_workers: int = 2, amp: bool = False,
-                   world: int = 1, rank: int = 0, seed: int = 0, ckpt_path=None, resume_path: str = ""):
+                   world: int = 1, rank: int = 0, seed: int = 0, ckpt_path=None, resume_path: str = "", stop_hours: float = 0.0):
     """One seed of the official loop: for epoch in range(1, epoch_arg): adjust_lr; for each batch and scale: step.
 
     world > 1: `model` is DDP-wrapped with SyncBatchNorm; each rank takes batch_size/world images of every batch, so
     the global batch, BN statistics and averaged gradients match the single-GPU recipe (only the data order differs).
-    ckpt_path: rank 0 saves model/optimizer/epoch there after every epoch; resume_path: continue from such a file.
+    ckpt_path: rank 0 saves model/optimizer/epoch/random state there after every epoch; resume_path: continue from such
+    a file. stop_hours > 0: return None after the last epoch that fits (the checkpoint then continues the run).
     """
     ds = OfficialTrainDataset(train_samples, recipe.trainsize)
     sampler = None
@@ -236,11 +252,13 @@ def train_official(recipe: Recipe, model, train_samples, device, log, num_worker
     bare = model.module if hasattr(model, "module") else model
     start = 1
     if resume_path:
-        ck = torch.load(resume_path, map_location="cpu")
+        ck = torch.load(resume_path, map_location="cpu", weights_only=False)   # our own file; holds Python/NumPy random state
         bare.load_state_dict(ck["model"])
         optimizer.load_state_dict(ck["optim"])
         start = int(ck["epoch"]) + 1
         log(f"resumed from {resume_path} after epoch {ck['epoch']}")
+        if "rng" in ck:                                 # one process: the same data order and augmentations as an unbroken run
+            _set_rng(ck["rng"])
     # amp=True: fp16 autocast + GradScaler (gradients unscaled before the official value clipping). The only change
     # to the official loop; used when the fp32 recipe does not fit the compute (Polyp-PVT: ~14 h/seed on a T4).
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
@@ -250,6 +268,7 @@ def train_official(recipe: Recipe, model, train_samples, device, log, num_worker
         f"train_images={len(ds)} (size-mismatch dropped={ds.dropped}) steps/epoch={len(loader)}x{len(recipe.size_rates)} "
         f"gpus={world} (per-GPU batch {recipe.batch_size // world}{', SyncBatchNorm' if world > 1 else ''})")
     import time
+    t_run = time.time()
     for epoch in range(start, recipe.epoch_arg):
         t0 = time.time()
         if sampler is not None:
@@ -284,6 +303,9 @@ def train_official(recipe: Recipe, model, train_samples, device, log, num_worker
             f"time={time.time() - t0:.1f}s")
         if ckpt_path is not None and rank == 0:
             tmp = str(ckpt_path) + ".tmp"
-            torch.save({"model": bare.state_dict(), "optim": optimizer.state_dict(), "epoch": epoch}, tmp)
+            torch.save({"model": bare.state_dict(), "optim": optimizer.state_dict(), "epoch": epoch, "rng": _get_rng()}, tmp)
             os.replace(tmp, ckpt_path)
+        if stop_hours and epoch < recipe.epoch_arg - 1 and time.time() - t_run + 1.1 * (time.time() - t0) > stop_hours * 3600:
+            log(f"STOPPED after epoch {epoch}: next epoch does not fit in {stop_hours} h; resume from {ckpt_path}")
+            return None
     return model
