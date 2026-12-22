@@ -23,7 +23,7 @@ class ExperimentConfig:
     bench_num_workers: int = 2
     bench_official_amp: bool = False           # fp16 autocast for the official loop (fp32 does not fit Kaggle for Polyp-PVT)
     bench_ddp: bool = False                    # one official-recipe seed over all GPUs (DDP + SyncBatchNorm, same global batch)
-    bench_resume_ckpt: str = ""                # continue the official loop from a ckpt_*.pt saved by an earlier run
+    bench_resume_ckpt: str = "/tmp/session1/ckpt_polyp_pvt_seed{seed}.pt"                # continue the official loop from a ckpt_*.pt saved by an earlier run
     bench_stop_hours: float = 10.9             # official loop: stop after the last epoch that fits, keep the checkpoint (0 = off)
 
     # Stress-test S1 (5% Few-Shot Kvasir = 40 images) + Full 100% (800 images)
