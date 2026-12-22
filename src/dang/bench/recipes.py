@@ -216,7 +216,20 @@ class OfficialTrainDataset(torch.utils.data.Dataset):
         return self.img_transform(image), self.gt_transform(gt)
 
 
+def global_amplitude_mix(images, prob: float, generator, world: int = 1, rank: int = 0):
+    """AdaPolyp's amplitude mix over the global batch: every rank gathers all images and makes the same draws, then
+    keeps its own slice, so mixing partners come from all batch_size images as on a single GPU."""
+    from dang.train import amplitude_mix
+    if world == 1:
+        return amplitude_mix(images, prob, generator)
+    parts = [torch.empty_like(images) for _ in range(world)]
+    torch.distributed.all_gather(parts, images.contiguous())
+    b = images.shape[0]
+    return amplitude_mix(torch.cat(parts), prob, generator)[rank * b:(rank + 1) * b]
+
+
 def train_official(recipe: Recipe, model, train_samples, device, log, num_workers: int = 2, amp: bool = False,
+                   amp_mix: float = 0.0,
                    world: int = 1, rank: int = 0, seed: int = 0, ckpt_path=None, resume_path: str = ""):
     """One seed of the official loop: for epoch in range(1, epoch_arg): adjust_lr; for each batch and scale: step.
 
@@ -248,16 +261,25 @@ def train_official(recipe: Recipe, model, train_samples, device, log, num_worker
         f"wd={recipe.weight_decay} epochs={recipe.epoch_arg - 1} batch={recipe.batch_size} clip={recipe.clip} "
         f"adjust_lr({recipe.decay_rate}, {recipe.decay_epoch}) scales={recipe.size_rates} precision={'fp16-AMP' if amp else 'fp32'} "
         f"train_images={len(ds)} (size-mismatch dropped={ds.dropped}) steps/epoch={len(loader)}x{len(recipe.size_rates)} "
+        f"amplitude_mix={amp_mix} "
         f"gpus={world} (per-GPU batch {recipe.batch_size // world}{', SyncBatchNorm' if world > 1 else ''})")
     import time
+    mix_rng = torch.Generator(device=device)       # own stream: every other random draw matches the run without mixing
     for epoch in range(start, recipe.epoch_arg):
         t0 = time.time()
         if sampler is not None:
             sampler.set_epoch(epoch)
         adjust_lr(optimizer, recipe.lr, epoch, recipe.decay_rate, recipe.decay_epoch)
         model.train()
+        mix_rng.manual_seed(seed * 1000 + epoch)
         tot, n = 0.0, 0
         for images0, gts0 in loader:
+            if amp_mix > 0:                         # once per batch, before the multi-scale steps
+                clean = images0.to(device, non_blocking=True)
+                images0 = global_amplitude_mix(clean, amp_mix, mix_rng, world, rank)
+                if epoch == start and n == 0:
+                    changed = int(((images0 - clean).abs().amax(dim=(1, 2, 3)) > 1e-3).sum())
+                    log(f"[ampmix] first batch: {changed} of {len(clean)} images on this GPU mixed")
             for rate in recipe.size_rates:
                 optimizer.zero_grad()
                 images = images0.to(device, non_blocking=True)

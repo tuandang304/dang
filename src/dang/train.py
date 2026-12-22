@@ -44,7 +44,7 @@ def dump_pred_mask(dump, uid: str, pred_bin: np.ndarray) -> None:
     zf.writestr(f"{prefix}/{uid.replace('/', '__')}.png", buf.getvalue())
 
 
-def amplitude_mix(images: torch.Tensor, prob: float) -> torch.Tensor:
+def amplitude_mix(images: torch.Tensor, prob: float, generator: torch.Generator | None = None) -> torch.Tensor:
     """FACT-style Fourier amplitude mix (Xu et al., CVPR 2021): keep each image's phase, linearly mix its amplitude
     spectrum with that of a random other image in the batch (lambda ~ U(0, 1)); applied per image with prob `prob`."""
     if prob <= 0 or images.shape[0] < 2:
@@ -53,10 +53,10 @@ def amplitude_mix(images: torch.Tensor, prob: float) -> torch.Tensor:
     x = images.float()
     f = torch.fft.fft2(x, dim=(-2, -1))
     amp, pha = f.abs(), f.angle()
-    perm = torch.randperm(B, device=x.device)
-    lam = torch.rand(B, 1, 1, 1, device=x.device)
+    perm = torch.randperm(B, device=x.device, generator=generator)
+    lam = torch.rand(B, 1, 1, 1, device=x.device, generator=generator)
     mixed = torch.fft.ifft2(torch.polar((1 - lam) * amp + lam * amp[perm], pha), dim=(-2, -1)).real
-    apply = (torch.rand(B, 1, 1, 1, device=x.device) < prob).to(x.dtype)
+    apply = (torch.rand(B, 1, 1, 1, device=x.device, generator=generator) < prob).to(x.dtype)
     return (apply * mixed + (1 - apply) * x).to(images.dtype)
 
 
