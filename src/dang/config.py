@@ -4,7 +4,7 @@ from dataclasses import dataclass, asdict
 @dataclass
 class ExperimentConfig:
     # Experiment identification
-    variant_name: str = "e2_polypdb_posthoc_a1"
+    variant_name: str = "e3_polypdb_posthoc_a2"
     seed: int = 42
     # External SOTA selector (dang/sota.py) and loss: "shared" = Eq. (9) of the paper, "official" = method's own loss
     arch: str = "dang_v5"
@@ -22,7 +22,7 @@ class ExperimentConfig:
     bench_dang_epochs: int = 20
     # evaluation only (E1/E2): saved final weights of each seed (run kaggle-output dirs on this machine), cohorts to score
     bench_eval_weights: tuple[str, ...] = (
-        "/home/tuan/.local/share/openresearch/local-runs/87b2758d-5820-497d-a770-16ec640eb117/kaggle-output",)
+        "/home/tuan/.local/share/openresearch/local-runs/27a7c9d3-9457-4392-991a-2fd7403e1992/kaggle-output",)
     bench_eval_cohorts: tuple[str, ...] = ("ETIS-LaribPolypDB", "PolypDB")
     bench_num_workers: int = 2
 
@@ -49,7 +49,7 @@ class ExperimentConfig:
     v12_trunk: str = "tpa"                             # "dual" = V8-b; "vit" = frozen ViT trunk + shallow conv stem
     v12_head: str = "v8b"                               # "v8b" = 3x3 conv on 768-ch concat; "slim" = 32-ch bottleneck
     v12_decoder: str = "sad"                            # round 2: "dual" = V12-b dual decoder + 768-ch head; "sad"; "query"
-    v12_proto: bool = False                             # ablation A1: no dual-prototype margin head
+    v12_proto: bool = True                             # ablation A1: no dual-prototype margin head
     v12_passe: bool = False                             # round 2: PASSE logit envelope on the final logits (V12-b: True)
     v12_eval_half: bool = True                          # also score ColonDB/ETIS/PolypGen with fp16 weights (deploy precision)
     v12_dw_blocks: int = 0                              # A: replace attention in this many ViT blocks by DW conv
